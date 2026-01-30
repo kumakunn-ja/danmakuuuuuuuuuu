@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Nebula Strike - Hell Edition</title>
+    <style>
+        body { background: #000; color: white; margin: 0; overflow: hidden; touch-action: none; font-family: sans-serif; }
+        canvas { display: block; background: radial-gradient(circle, #000520 0%, #000 100%); }
+        #ui { position: absolute; top: 10px; left: 10px; width: calc(100% - 20px); pointer-events: none; z-index: 5; }
+        #menu { position: absolute; inset: 0; background: rgba(0,0,20,0.95); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 10; text-align: center; }
+        .btn-group { display: flex; gap: 10px; margin: 15px 0; }
+        .btn { background: #111; color: #0ff; border: 2px solid #0ff; padding: 15px; cursor: pointer; border-radius: 8px; width: 140px; font-size: 13px; font-weight: bold; }
+        .btn.active { background: #0ff; color: #000; box-shadow: 0 0 15px #0ff; }
+        #startBtn { background: #f0f; color: #fff; border: none; padding: 15px 50px; font-size: 20px; cursor: pointer; margin-top: 30px; border-radius: 50px; font-weight: bold; box-shadow: 0 0 20px #f0f; }
+        #joystick { position: absolute; width: 80px; height: 80px; border: 2px solid rgba(0,255,255,0.3); border-radius: 50%; display: none; pointer-events: none; z-index: 4; }
+        #joystick-knob { position: absolute; width: 30px; height: 30px; background: rgba(0,255,255,0.5); border-radius: 50%; left: 25px; top: 25px; }
+        progress { width: 100%; height: 12px; accent-color: #f0f; border: 1px solid #fff; border-radius: 6px; }
+    </style>
+</head>
+<body>
+
+    <div id="ui" style="display:none;">
+        <div style="display:flex; justify-content:space-between; margin-bottom:5px; text-shadow: 2px 2px #000;">
+            <span>スコア: <b id="score">0</b></span>
+            <span>STAGE: <b id="stageDisp">1</b></span>
+        </div>
+        <div style="font-size: 10px; color: #f0f; margin-bottom: 2px;">BOSS HP</div>
+        <progress id="hpBar" value="1000" max="1000"></progress>
+    </div>
+
+    <div id="joystick"><div id="joystick-knob"></div></div>
+
+    <div id="menu">
+        <h1 style="color: #0ff; letter-spacing: 5px; text-shadow: 0 0 10px #0ff;">NEBULA STRIKE</h1>
+        <p style="color: #ccc;">操作スタイルを選択</p>
+        <div class="btn-group">
+            <div class="btn" id="ctrl0" onclick="setControl(0)">追従モード<br><small>(マウス/タッチ直結)</small></div>
+            <div class="btn" id="ctrl1" onclick="setControl(1)">パッドモード<br><small>(仮想スティック)</small></div>
+        </div>
+        <button id="startBtn" onclick="startGame()">ミッション開始</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const hpBar = document.getElementById("hpBar");
+    const menu = document.getElementById("menu");
+    const stick = document.getElementById("joystick");
+    const knob = document.getElementById("joystick-knob");
+
+    let width, height, frame = 0, score = 0, stage = 1, gameOver = true, gameLoopId = null;
+    let controlMode = 0; // 0: Follow, 1: Pad
+    const player = { x: 0, y: 0, size: 2, vx: 0, vy: 0 };
+    let enemy = { x: 0, y: -200, hp: 1000, maxHp: 1000, size: 40, active: false };
+    let eBullets = [], pBullets = [], stars = [];
+
+    let joyBase = { x: 0, y: 0 }, isDragging = false;
+
+    function resize() {
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+        stars = Array.from({length:70}, () => ({x:Math.random()*width, y:Math.random()*height, s:Math.random()*3+1}));
+    }
+    window.addEventListener('resize', resize); resize();
+
+    function setControl(mode) {
+        controlMode = mode;
+        document.getElementById('ctrl0').className = mode === 0 ? 'btn active' : 'btn';
+        document.getElementById('ctrl1').className = mode === 1 ? 'btn active' : 'btn';
+    }
+    setControl(0);
+
+    // 操作イベント
+    const handleStart = (x, y) => {
+        if(gameOver) return;
+        if(controlMode === 0) { player.x = x; player.y = y; }
+        else { isDragging = true; joyBase = { x, y }; stick.style.display = "block"; stick.style.left = (x - 40) + "px"; stick.style.top = (y - 40) + "px"; }
+    };
+    const handleMove = (x, y) => {
+        if(gameOver) return;
+        if(controlMode === 0) { player.x = x; player.y = y; }
+        else if(isDragging) {
+            let dx = x - joyBase.x, dy = y - joyBase.y;
+            let dist = Math.hypot(dx, dy);
+            if(dist > 40) { dx *= 40/dist; dy *= 40/dist; }
+            knob.style.transform = `translate(${dx}px, ${dy}px)`;
+            player.vx = dx * 0.35; player.vy = dy * 0.35;
+        }
+    };
+    const handleEnd = () => { isDragging = false; stick.style.display = "none"; player.vx = player.vy = 0; };
+
+    canvas.addEventListener('mousedown', e => handleStart(e.clientX, e.clientY));
+    window.addEventListener('mousemove', e => handleMove(e.clientX, e.clientY));
+    window.addEventListener('mouseup', handleEnd);
+    canvas.addEventListener('touchstart', e => handleStart(e.touches[0].clientX, e.touches[0].clientY));
+    window.addEventListener('touchmove', e => { e.preventDefault(); handleMove(e.touches[0].clientX, e.touches[0].clientY); }, {passive:false});
+    window.addEventListener('touchend', handleEnd);
+
+    function startGame() {
+        if(gameLoopId) cancelAnimationFrame(gameLoopId);
+        gameOver = false; stage = 1; score = 0; frame = 0;
+        eBullets = []; pBullets = [];
+        player.x = width / 2; player.y = height * 0.8;
+        menu.style.display = "none"; document.getElementById("ui").style.display = "block";
+        initStage();
+        gameLoop();
+    }
+
+    function initStage() {
+        enemy.hp = enemy.maxHp = 1000 + (stage * 800);
+        enemy.y = -100; enemy.active = false;
+        hpBar.max = enemy.hp; hpBar.value = enemy.hp;
+    }
+
+    function gameLoop() {
+        if (gameOver) return;
+        frame++;
+
+        if(controlMode === 1) { player.x += player.vx; player.y += player.vy; }
+        player.x = Math.max(0, Math.min(width, player.x));
+        player.y = Math.max(0, Math.min(height, player.y));
+
+        // --- 敵の挙動：強化弾幕セクション ---
+        if(enemy.active) {
+            enemy.x = width/2 + Math.sin(frame * 0.02) * (width/3);
+            
+            const difficultyScale = 1 + (stage * 0.25);
+            const hpRatio = enemy.hp / enemy.maxHp;
+            const interval = Math.max(2, Math.floor((hpRatio * 12) / difficultyScale));
+
+            if(frame % interval === 0) {
+                const pattern = Math.floor(frame / 180) % 3;
+                if (pattern === 0) { // 全方位渦巻き
+                    let ways = 6 + stage;
+                    for(let i=0; i<ways; i++) {
+                        let a = (frame * 0.2) + (i * Math.PI * 2 / ways);
+                        eBullets.push({x:enemy.x, y:enemy.y, vx:Math.cos(a)*(3.5*difficultyScale), vy:Math.sin(a)*(3.5*difficultyScale)});
+                    }
+                } else if (pattern === 1) { // 高速スナイプ
+                    if(frame % (interval*5) === 0) {
+                        let a = Math.atan2(player.y-enemy.y, player.x-enemy.x);
+                        for(let i=-1; i<=1; i++) eBullets.push({x:enemy.x, y:enemy.y, vx:Math.cos(a+i*0.2)*(6*difficultyScale), vy:Math.sin(a+i*0.2)*(6*difficultyScale)});
+                    }
+                } else { // 乱れ打ち
+                    let a = Math.random() * Math.PI * 2;
+                    eBullets.push({x:enemy.x, y:enemy.y, vx:Math.cos(a)*(4*difficultyScale), vy:Math.sin(a)*(4*difficultyScale)});
+                }
+            }
+        } else {
+            enemy.y += 2; if(enemy.y >= 120) enemy.active = true;
+        }
+
+        if(frame % 6 === 0) pBullets.push({x:player.x, y:player.y-15});
+
+        pBullets.forEach((p, i) => {
+            p.y -= 20;
+            if(enemy.active && Math.hypot(p.x-enemy.x, p.y-enemy.y) < enemy.size) {
+                enemy.hp -= 10; score += 10; pBullets.splice(i, 1);
+            }
+            if(p.y < 0) pBullets.splice(i, 1);
+        });
+
+        eBullets.forEach((b, i) => {
+            b.x += b.vx; b.y += b.vy;
+            if(Math.hypot(b.x-player.x, b.y-player.y) < player.size + 4) {
+                gameOver = true;
+                if(confirm("GAME OVER\nスコア: " + score + "\n再挑戦しますか？")) startGame();
+                else location.reload();
+            }
+            if(b.y > height || b.x < 0 || b.x > width) eBullets.splice(i, 1);
+        });
+
+        if(enemy.hp <= 0) { stage++; initStage(); document.getElementById("stageDisp").innerText = stage; }
+        document.getElementById("score").innerText = score;
+        hpBar.value = enemy.hp;
+
+        draw();
+        gameLoopId = requestAnimationFrame(gameLoop);
+    }
+
+    function draw() {
+        ctx.fillStyle = "#000"; ctx.fillRect(0, 0, width, height);
+        ctx.fillStyle = "#fff"; stars.forEach(s => { s.y += s.s; if(s.y > height) s.y = 0; ctx.fillRect(s.x, s.y, 1, 1); });
+        
+        if(enemy.active) {
+            ctx.shadowBlur = 15; ctx.shadowColor = "#f0f";
+            ctx.fillStyle = "#f0f"; ctx.beginPath(); ctx.arc(enemy.x, enemy.y, 25, 0, Math.PI*2); ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+        
+        eBullets.forEach(b => {
+            ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, Math.PI*2); ctx.fill();
+            ctx.strokeStyle = "#f00"; ctx.stroke();
+        });
+
+        ctx.fillStyle = "#0ff"; pBullets.forEach(p => ctx.fillRect(p.x-1, p.y, 2, 12));
+
+        ctx.save();
+        ctx.translate(player.x, player.y);
+        ctx.fillStyle = "#0ff"; ctx.beginPath();
+        ctx.moveTo(0, -15); ctx.lineTo(-12, 10); ctx.lineTo(12, 10);
+        ctx.fill();
+        ctx.fillStyle = "red"; ctx.beginPath(); ctx.arc(0, 0, player.size, 0, Math.PI*2); ctx.fill();
+        ctx.restore();
+    }
+</script>
+</body>
+</html>
